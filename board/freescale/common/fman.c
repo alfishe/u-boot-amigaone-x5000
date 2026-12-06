@@ -30,29 +30,49 @@
 int fdt_set_phy_handle(void *fdt, char *compat, phys_addr_t addr,
 			const char *alias)
 {
+	/*
+	 * A-EON/Varisys: every failure returns the raw value of the call that
+	 * failed (0 for a missing alias) and treats 0 as a failure as well;
+	 * there are no -FDT_ERR_* constants.
+	 *
+	 * Steps:
+	 *  - resolve 'alias' to a node path and get that node's offset;
+	 *  - give it a phandle (fdt_create_phandle() reuses an existing one);
+	 *  - find the FMan port node by 'compat' and 'addr';
+	 *  - store the phandle there as "phy-handle".
+	 * The result of the last call made is returned.
+	 *
+	 * The return value is kept in r3 on all paths to the single exit.
+	 *
+	 *
+	 */
+	register int ret asm("r3");
 	int offset;
 	unsigned int ph;
 	const char *path;
 
 	/* Get a path to the node that 'alias' points to */
 	path = fdt_get_alias(fdt, alias);
+	ret = (int)path;
 	if (!path)
-		return -FDT_ERR_BADPATH;
+		goto out;
 
 	/* Get the offset of that node */
-	offset = fdt_path_offset(fdt, path);
-	if (offset < 0)
-		return offset;
+	ret = offset = fdt_path_offset(fdt, path);
+	if (offset <= 0)
+		goto out;
 
-	ph = fdt_create_phandle(fdt, offset);
-	if (!ph)
-		return -FDT_ERR_BADPHANDLE;
+	ret = ph = fdt_create_phandle(fdt, offset);
+	if (ret <= 0)
+		goto out;
 
-	offset = fdt_node_offset_by_compat_reg(fdt, compat, addr);
-	if (offset < 0)
-		return offset;
+	ret = offset = fdt_node_offset_by_compat_reg(fdt, compat, addr);
+	if (offset <= 0)
+		goto out;
 
-	return fdt_setprop(fdt, offset, "phy-handle", &ph, sizeof(ph));
+	ret = fdt_setprop(fdt, offset, "phy-handle", &ph, sizeof(ph));
+out:
+	return ret;
 }
 
 /*

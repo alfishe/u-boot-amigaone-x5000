@@ -1473,6 +1473,12 @@ static void copy_args(char *dest, int argc, char * const argv[], char delim)
 /*******************************************************************/
 /* OS booting routines */
 /*******************************************************************/
+/* A-EON declarations: */
+/* ten prototypes */
+/* and one extern int */
+void aeon_bootm_decl_1(void); void aeon_bootm_decl_2(void); void aeon_bootm_decl_3(void);
+void aeon_bootm_decl_4(void); void aeon_bootm_decl_5(void); void aeon_bootm_decl_6(void); void aeon_bootm_decl_7(void);
+void aeon_bootm_decl_8(void); void aeon_bootm_decl_9(void); void aeon_bootm_decl_10(void); extern int aeon_bootm_decl_11;
 
 #ifdef CONFIG_BOOTM_NETBSD
 static int do_bootm_netbsd(int flag, int argc, char * const argv[],

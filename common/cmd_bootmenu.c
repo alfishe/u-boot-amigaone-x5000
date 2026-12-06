@@ -1,6 +1,13 @@
 /*
  * (C) Copyright 2011-2013 Pali Rohár <pali.rohar@gmail.com>
  *
+ * A-EON changes for the AmigaOne X5000: no ANSI
+ * drawing (empty entry printer and status line, no cursor hiding/positioning, no
+ * countdown text, no "option 0" messages); a key during the autoboot delay switches
+ * stdout to the screen and the menu then boots the active entry.
+ *
+ *
+ *
  * SPDX-License-Identifier:	GPL-2.0+
  */
 
@@ -57,37 +64,38 @@ static char *bootmenu_getoption(unsigned short int n)
 	return getenv(name);
 }
 
-static void bootmenu_print_entry(void *data)
+/* A-EON: draws nothing */
+static int bootmenu_print_entry(void *data)
 {
-	struct bootmenu_entry *entry = data;
-	int reverse = (entry->menu->active == entry->num);
-
-	/*
-	 * Move cursor to line where the entry will be drown (entry->num)
-	 * First 3 lines contain bootmenu header + 1 empty line
-	 */
-	printf(ANSI_CURSOR_POSITION, entry->num + 4, 1);
-
-	puts("     ");
-
-	if (reverse)
-		puts(ANSI_COLOR_REVERSE);
-
-	puts(entry->title);
-
-	if (reverse)
-		puts(ANSI_COLOR_RESET);
+	return 0;
 }
 
+static void bootmenu_destroy(struct bootmenu_data *menu)
+{
+	struct bootmenu_entry *iter = menu->first;
+	struct bootmenu_entry *next;
+
+	while (iter) {
+		next = iter->next;
+		free(iter->title);
+		free(iter->command);
+		free(iter);
+		iter = next;
+	}
+	free(menu);
+}
+
+/*
+ * A-EON: no "Hit any key to stop
+ * autoboot" countdown and no key decoding; a key pressed during the delay is read and
+ * dropped. The end of the delay selects; a key switches stdout to the screen
+ * and is handled as KEY_UP, so the menu calls bootmenu_choice_entry again,
+ * which now goes through bootmenu_loop and selects the active entry.
+ */
 static void bootmenu_autoboot_loop(struct bootmenu_data *menu,
 				enum bootmenu_key *key, int *esc)
 {
-	int i, c;
-
-	if (menu->delay > 0) {
-		printf(ANSI_CURSOR_POSITION, menu->count + 5, 1);
-		printf("  Hit any key to stop autoboot: %2d ", menu->delay);
-	}
+	int i;
 
 	while (menu->delay > 0) {
 		for (i = 0; i < 100; ++i) {
@@ -98,21 +106,7 @@ static void bootmenu_autoboot_loop(struct bootmenu_data *menu,
 			}
 
 			menu->delay = -1;
-			c = getc();
-
-			switch (c) {
-			case '\e':
-				*esc = 1;
-				*key = KEY_NONE;
-				break;
-			case '\r':
-				*key = KEY_SELECT;
-				break;
-			default:
-				*key = KEY_NONE;
-				break;
-			}
-
+			getc();
 			break;
 		}
 
@@ -120,27 +114,28 @@ static void bootmenu_autoboot_loop(struct bootmenu_data *menu,
 			break;
 
 		--menu->delay;
-		printf("\b\b\b%2d ", menu->delay);
 	}
 
-	printf(ANSI_CURSOR_POSITION, menu->count + 5, 1);
-	puts(ANSI_CLEAR_LINE);
-
-	if (menu->delay == 0)
+	if (menu->delay == 0) {
 		*key = KEY_SELECT;
+	} else {
+		run_command("setenv stdout serial,vga", 0);
+		*key = KEY_UP;
+	}
 }
 
+/*
+ * A-EON: no key wait and no getc: the decoder runs as if Enter had been
+ * pressed, so a stopped autoboot selects the active entry.
+ *
+ *
+ */
 static void bootmenu_loop(struct bootmenu_data *menu,
 		enum bootmenu_key *key, int *esc)
 {
 	int c;
 
-	while (!tstc()) {
-		WATCHDOG_RESET();
-		mdelay(10);
-	}
-
-	c = getc();
+	c = '\r';
 
 	switch (*esc) {
 	case 0:
@@ -229,21 +224,6 @@ static char *bootmenu_choice_entry(void *data)
 	/* never happens */
 	debug("bootmenu: this should not happen");
 	return NULL;
-}
-
-static void bootmenu_destroy(struct bootmenu_data *menu)
-{
-	struct bootmenu_entry *iter = menu->first;
-	struct bootmenu_entry *next;
-
-	while (iter) {
-		next = iter->next;
-		free(iter->title);
-		free(iter->command);
-		free(iter);
-		iter = next;
-	}
-	free(menu);
 }
 
 static struct bootmenu_data *bootmenu_create(int delay)
@@ -368,16 +348,13 @@ static void bootmenu_show(int delay)
 
 	/* If delay is 0 do not create menu, just run first entry */
 	if (delay == 0) {
+		/* A-EON: no messages */
 		option = bootmenu_getoption(0);
-		if (!option) {
-			puts("bootmenu option 0 was not found\n");
+		if (!option)
 			return;
-		}
 		sep = strchr(option, '=');
-		if (!sep) {
-			puts("bootmenu option 0 is invalid\n");
+		if (!sep)
 			return;
-		}
 		run_command(sep+1, 0);
 		return;
 	}
@@ -386,7 +363,8 @@ static void bootmenu_show(int delay)
 	if (!bootmenu)
 		return;
 
-	menu = menu_create(NULL, bootmenu->delay, 1, bootmenu_print_entry,
+	menu = menu_create(NULL, bootmenu->delay, 1,
+			   bootmenu_print_entry,
 			   bootmenu_choice_entry, bootmenu);
 	if (!menu) {
 		bootmenu_destroy(bootmenu);
@@ -401,9 +379,8 @@ static void bootmenu_show(int delay)
 	/* Default menu entry is always first */
 	menu_default_set(menu, "0");
 
-	puts(ANSI_CURSOR_HIDE);
+	/* A-EON: no ANSI_CURSOR_HIDE, no cursor positioning */
 	puts(ANSI_CLEAR_CONSOLE);
-	printf(ANSI_CURSOR_POSITION, 1, 1);
 
 	init = 1;
 
@@ -435,34 +412,6 @@ cleanup:
 #endif
 }
 
-void menu_display_statusline(struct menu *m)
-{
-	struct bootmenu_entry *entry;
-	struct bootmenu_data *menu;
-
-	if (menu_default_choice(m, (void *)&entry) < 0)
-		return;
-
-	menu = entry->menu;
-
-	printf(ANSI_CURSOR_POSITION, 1, 1);
-	puts(ANSI_CLEAR_LINE);
-	printf(ANSI_CURSOR_POSITION, 2, 1);
-	puts("  *** U-Boot Boot Menu ***");
-	puts(ANSI_CLEAR_LINE_TO_END);
-	printf(ANSI_CURSOR_POSITION, 3, 1);
-	puts(ANSI_CLEAR_LINE);
-
-	/* First 3 lines are bootmenu header + 2 empty lines between entries */
-	printf(ANSI_CURSOR_POSITION, menu->count + 5, 1);
-	puts(ANSI_CLEAR_LINE);
-	printf(ANSI_CURSOR_POSITION, menu->count + 6, 1);
-	puts("  Press UP/DOWN to move, ENTER to select");
-	puts(ANSI_CLEAR_LINE_TO_END);
-	printf(ANSI_CURSOR_POSITION, menu->count + 7, 1);
-	puts(ANSI_CLEAR_LINE);
-}
-
 #ifdef CONFIG_MENU_SHOW
 int menu_show(int bootdelay)
 {
@@ -491,6 +440,18 @@ int do_bootmenu(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 
 	bootmenu_show(delay);
 	return 0;
+}
+
+/*
+ * A-EON: no status lines. Only the menu_default_choice call
+ * is kept.
+ */
+void menu_display_statusline(struct menu *m)
+{
+	struct bootmenu_entry *entry;
+
+	if (menu_default_choice(m, (void *)&entry) < 0)
+		return;
 }
 
 U_BOOT_CMD(

@@ -20,6 +20,7 @@
 #include <ext4fs.h>
 #include <fat.h>
 #include <fs.h>
+#include <iso9660.h>
 #include <sandboxfs.h>
 #include <asm/io.h>
 
@@ -104,6 +105,19 @@ static struct fstype_info fstypes[] = {
 		.ls = ext4fs_ls,
 		.exists = ext4fs_exists,
 		.read = ext4_read_file,
+		.write = fs_write_unsupported,
+	},
+#endif
+#ifdef CONFIG_FS_ISO9660
+	/* A-EON: ISO9660 (fs/iso9660) */
+	{
+		.fstype = FS_TYPE_ISO9660,
+		.null_dev_desc_ok = false,
+		.probe = iso9660_set_blk_dev,
+		.close = iso9660_close,
+		.ls = iso9660_ls,
+		.exists = iso9660_exists,
+		.read = iso9660_read_file,
 		.write = fs_write_unsupported,
 	},
 #endif

@@ -44,6 +44,7 @@
 #define __io
 #include <asm/io.h>
 #include <common.h>
+#include <malloc.h>
 #include "biosemui.h"
 
 /*----------------------------- Implementation ----------------------------*/
@@ -321,4 +322,222 @@ void _BE_bios_init(u32 * intrTab)
 	bios_intr_tab[0x42] = int42;
 	bios_intr_tab[0x6D] = int10;
 	X86EMU_setupIntrFuncs(bios_intr_tab);
+}
+
+/*
+ * A-EON build: VESA mode set-up for the board's VGA console (called by
+ * video_hw_init() in board/varisys/cyrus/cyrus.c), through the VBE 2.0
+ * functions of the video BIOS run in the BIOS emulator.
+ *
+ *
+ *
+ * The real mode transfer buffer for the VBE calls is at 0000:2000.
+ */
+#define VESA_BUF_OFF	0x2000
+
+/* VBE 2.0 mode information block (little endian, as the BIOS leaves it) */
+typedef struct {
+	u16 mode_attributes;		/* 0x00 */
+	u8 win_a_attributes;		/* 0x02 */
+	u8 win_b_attributes;		/* 0x03 */
+	u16 win_granularity;		/* 0x04 */
+	u16 win_size;			/* 0x06 */
+	u16 win_a_segment;		/* 0x08 */
+	u16 win_b_segment;		/* 0x0a */
+	u32 win_func_ptr;		/* 0x0c */
+	s16 bytes_per_scanline;		/* 0x10 */
+	s16 x_resolution;		/* 0x12 */
+	s16 y_resolution;		/* 0x14 */
+	u8 x_char_size;			/* 0x16 */
+	u8 y_char_size;			/* 0x17 */
+	u8 number_of_planes;		/* 0x18 */
+	u8 bits_per_pixel;		/* 0x19 */
+	u8 number_of_banks;		/* 0x1a */
+	u8 memory_model;		/* 0x1b */
+	u8 bank_size;			/* 0x1c */
+	u8 number_of_image_pages;	/* 0x1d */
+	u8 reserved_page;		/* 0x1e */
+	u8 red_mask_size;		/* 0x1f */
+	u8 red_field_position;		/* 0x20 */
+	u8 green_mask_size;		/* 0x21 */
+	u8 green_field_position;	/* 0x22 */
+	u8 blue_mask_size;		/* 0x23 */
+	u8 blue_field_position;		/* 0x24 */
+	u8 rsvd_mask_size;		/* 0x25 */
+	u8 rsvd_field_position;		/* 0x26 */
+	u8 direct_color_mode_info;	/* 0x27 */
+	u32 phys_base_ptr;		/* 0x28 */
+	u32 off_screen_mem_offset;	/* 0x2c */
+	u16 off_screen_mem_size;	/* 0x30 */
+} vbe_mode_info_t;
+
+struct vesa_mode *fb_mode_info;
+
+/* bits ones, shifted left by shift */
+u16 vesa_mask(int bits, int shift)
+{
+	u16 mask = 0;
+
+	while (bits--)
+		mask = (mask << 1) | 1;
+	if (shift)
+		mask <<= shift;
+
+	return mask;
+}
+
+void vesa_fill_mode(vbe_mode_info_t *mi, struct vesa_mode *vm)
+{
+	vm->phys_base = mi->phys_base_ptr;
+	vm->x_res = mi->x_resolution;
+	vm->y_res = mi->y_resolution;
+	vm->bits_per_pixel = mi->bits_per_pixel;
+	vm->bytes_per_line = mi->bytes_per_scanline;
+	vm->red_mask = vesa_mask(mi->red_mask_size, 8 - mi->red_mask_size);
+	vm->red_pos = mi->red_field_position;
+	vm->green_mask = vesa_mask(mi->green_mask_size,
+				   8 - mi->green_mask_size);
+	vm->green_pos = mi->green_field_position;
+	vm->blue_mask = vesa_mask(mi->blue_mask_size, 8 - mi->blue_mask_size);
+	vm->blue_pos = mi->blue_field_position;
+}
+
+/* the mode information block to host byte order, in place */
+void vesa_swap_mode_info(vbe_mode_info_t *mi)
+{
+	mi->mode_attributes = le16_to_cpu(mi->mode_attributes);
+	mi->win_granularity = le16_to_cpu(mi->win_granularity);
+	mi->win_size = le16_to_cpu(mi->win_size);
+	mi->win_a_segment = le16_to_cpu(mi->win_a_segment);
+	mi->win_b_segment = le16_to_cpu(mi->win_b_segment);
+	mi->win_func_ptr = le32_to_cpu(mi->win_func_ptr);
+	mi->bytes_per_scanline = le16_to_cpu(mi->bytes_per_scanline);
+	mi->x_resolution = le16_to_cpu(mi->x_resolution);
+	mi->y_resolution = le16_to_cpu(mi->y_resolution);
+	mi->phys_base_ptr = le32_to_cpu(mi->phys_base_ptr);
+	mi->off_screen_mem_offset = le32_to_cpu(mi->off_screen_mem_offset);
+	mi->off_screen_mem_size = le16_to_cpu(mi->off_screen_mem_size);
+}
+
+/* VBE function 01h: mode information, left in the transfer buffer */
+vbe_mode_info_t *vesa_get_mode_info(int mode)
+{
+	RMREGS regs;
+
+	regs.x.ax = 0x4f01;
+	regs.x.cx = mode;
+	regs.e.esi = 0;
+	regs.e.edi = VESA_BUF_OFF;
+	BE_int86(0x10, &regs, &regs);
+
+	return BE_mapRealPointer(0, VESA_BUF_OFF);
+}
+
+/*
+ * A-EON: look the requested mode up in the mode list of the VBE controller
+ * information, set it (linear frame buffer, display memory not cleared),
+ * read the current mode back and return a summary of its mode information
+ * (also left in fb_mode_info), or NULL on failure.
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ *
+ */
+struct vesa_mode *vesa_set_mode(int mode)
+{
+	u8 *mem = M.mem_base;
+	vbe_mode_info_t *mi;
+	u16 *modes;
+	u32 sig, ptr;
+	unsigned long ret;
+	int found = 0;
+	{
+	{
+	RMREGS regs_info;
+
+	/* VBE function 00h: controller information */
+	regs_info.x.ax = 0x4f00;
+	regs_info.e.esi = 0;
+	regs_info.e.edi = VESA_BUF_OFF;
+	BE_int86(0x10, &regs_info, &regs_info);
+	if (unlikely(regs_info.x.ax != 0x004f)) {
+		printf("VESA call failed\n");
+		goto fail;
+	}
+
+	sig = *(u32 *)(mem + VESA_BUF_OFF);
+	if (sig != 0x56455341) {		/* "VESA" */
+		printf("VESA mode list not found (%x)\n", sig);
+		goto fail;
+	}
+
+	/*
+	 * Far pointer to the mode list, offset 0x0e of the controller
+	 * information block.
+	 */
+	ptr = le32_to_cpu(*(u32 *)(mem + VESA_BUF_OFF + 0x0e));
+	modes = BE_mapRealPointer((u16)((ptr & 0xffff0000) >> 4),
+				  ptr & 0xffff);
+
+	for (; *modes != 0xffff; modes++) {
+		if (le16_to_cpu(*modes) != (mode & 0x3ff))
+			continue;
+
+		printf("Found required VESA mode\n");
+		found = 1;
+		break;
+	}
+	}
+
+	if (!found) {
+		printf("Required VESA mode (%d) not found\n", mode);
+		goto fail;
+	}
+
+	RMREGS regs_set, regs_get;
+
+	/* VBE function 02h: set the mode, linear frame buffer, no clear */
+	regs_set.x.ax = 0x4f02;
+	regs_set.x.bx = mode | 0xc000;
+	printf("About to set mode %d\n", mode);
+	BE_int86(0x10, &regs_set, &regs_set);
+
+	/* VBE function 03h: current mode */
+	regs_get.x.ax = 0x4f03;
+	printf("About to get mode\n");
+	BE_int86(0x10, &regs_get, &regs_get);
+	printf("Got mode %d (0x%x)\n", regs_get.x.bx, regs_get.x.bx);
+
+	mi = vesa_get_mode_info(regs_get.x.bx);
+	vesa_swap_mode_info(mi);
+	fb_mode_info = malloc(sizeof(*fb_mode_info));
+	if (fb_mode_info != NULL)
+		goto fill;
+	goto out;
+fill:
+	vesa_fill_mode(mi, fb_mode_info);
+out:
+	ret = (unsigned long)fb_mode_info;
+	goto done;
+	}
+fail:
+	ret = 0;
+done:
+	return (struct vesa_mode *)ret;
 }

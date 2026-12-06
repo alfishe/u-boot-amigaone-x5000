@@ -273,7 +273,12 @@ int spi_xfer(struct spi_slave *slave, unsigned int bitlen, const void *data_out,
 			}
 		}
 		if (data_in) {
-			memcpy(data_in, buffer + 2 * cmd_len, tran_len);
+			/*
+			 * A-EON fix: read data from buffer + rx_offset; upstream
+			 * fixed it the same way later
+			 * (7917c2e356 "spi: fsl_espi: fix din offset")
+			 */
+			memcpy(data_in, buffer + rx_offset, tran_len);
 			if (*buffer == 0x0b) {
 				data_in += tran_len;
 				data_len -= tran_len;

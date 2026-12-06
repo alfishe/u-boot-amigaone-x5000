@@ -43,16 +43,23 @@ static ccb tempccb;	/* temporary scsi command buffer */
 
 static unsigned char tempbuff[512]; /* temporary data buffer */
 
-static int scsi_max_devs; /* number of highest available scsi device */
+/*
+ * A-EON: both are global, uninitialised (common) symbols.
+ *
+ *
+ */
+int scsi_max_devs; /* number of highest available scsi device */
 
-static int scsi_curr_dev; /* current device */
+int scsi_curr_dev; /* current device */
 
-static block_dev_desc_t scsi_dev_desc[CONFIG_SYS_SCSI_MAX_DEVICE];
+/* A-EON: global, used by sysinfo (cmd_startos.c) */
+block_dev_desc_t scsi_dev_desc[CONFIG_SYS_SCSI_MAX_DEVICE];
 
 /********************************************************************************
  *  forward declerations of some Setup Routines
  */
 void scsi_setup_test_unit_ready(ccb * pccb);
+void scsi_setup_start(ccb *pccb);
 void scsi_setup_read6(ccb * pccb, unsigned long start, unsigned short blocks);
 void scsi_setup_read_ext(ccb * pccb, unsigned long start, unsigned short blocks);
 static void scsi_setup_write_ext(ccb *pccb, unsigned long start,
@@ -76,6 +83,7 @@ static ulong scsi_write(int device, lbaint_t blknr,
 void scsi_scan(int mode)
 {
 	unsigned char i,perq,modi,lun;
+	int tries;
 	lbaint_t capacity;
 	unsigned long blksz;
 	ccb* pccb=(ccb *)&tempccb;
@@ -109,6 +117,8 @@ void scsi_scan(int mode)
 			pccb->pdata=(unsigned char *)&tempbuff;
 			pccb->datalen=512;
 			scsi_setup_inquiry(pccb);
+			/* A-EON: no stale data if the device sends nothing */
+			memset(tempbuff, 0xff, 32);
 			if (scsi_exec(pccb) != true) {
 				if(pccb->contr_stat==SCSI_SEL_TIME_OUT) {
 					debug ("Selection timeout ID %d\n",pccb->target);
@@ -119,11 +129,20 @@ void scsi_scan(int mode)
 			}
 			perq=tempbuff[0];
 			modi=tempbuff[1];
+			/* A-EON: nothing was returned (see the memset above) */
+			if (perq == 0xff)
+				continue;
 			if((perq & 0x1f)==0x1f) {
 				continue; /* skip unknown devices */
 			}
-			if((modi&0x80)==0x80) /* drive is removable */
+			if((modi&0x80)==0x80) { /* drive is removable */
 				scsi_dev_desc[scsi_max_devs].removable=true;
+				/* A-EON: spin up / load the medium first */
+				scsi_setup_start(pccb);
+				pccb->datalen = 0;
+				if (scsi_exec(pccb) != true)
+					printf("Unable to start removable drive...\n");
+			}
 			/* get info for this device */
 			scsi_ident_cpy((unsigned char *)&scsi_dev_desc[scsi_max_devs].vendor[0],
 				       &tempbuff[8], 8);
@@ -135,12 +154,35 @@ void scsi_scan(int mode)
 			scsi_dev_desc[scsi_max_devs].lun=pccb->lun;
 
 			pccb->datalen=0;
-			scsi_setup_test_unit_ready(pccb);
-			if (scsi_exec(pccb) != true) {
-				if (scsi_dev_desc[scsi_max_devs].removable == true) {
+			/*
+			 * A-EON: a removable drive gets 10 tries, 1.5 s apart, to become
+			 * ready with a sane block size; without a medium it is listed
+			 * like before. A failing READ CAPACITY ends the wait as well and
+			 * keeps whatever it left in capacity/blksz.
+			 *
+			 *
+			 */
+			if (scsi_dev_desc[scsi_max_devs].removable == true) {
+				for (tries = 0; tries < 10; tries++) {
+					scsi_setup_test_unit_ready(pccb);
+					if (scsi_exec(pccb) == true) {
+						if (scsi_read_capacity(pccb, &capacity, &blksz))
+							break;
+						if (blksz <= 0xfffff)
+							break;
+					}
+					printf("Not ready...\n");
+					mdelay(1500);
+				}
+				if (tries == 10) {
 					scsi_dev_desc[scsi_max_devs].type=perq;
 					goto removable;
 				}
+				goto ready;
+			}
+			scsi_setup_test_unit_ready(pccb);
+			if (scsi_exec(pccb) != true) {
+				printf("Not ready...\n");
 				scsi_print_error(pccb);
 				continue;
 			}
@@ -148,6 +190,7 @@ void scsi_scan(int mode)
 				scsi_print_error(pccb);
 				continue;
 			}
+ready:
 			scsi_dev_desc[scsi_max_devs].lba=capacity;
 			scsi_dev_desc[scsi_max_devs].blksz=blksz;
 			scsi_dev_desc[scsi_max_devs].log2blksz =
@@ -167,7 +210,9 @@ removable:
 	else
 		scsi_curr_dev = -1;
 
-	printf("Found %d device(s).\n", scsi_max_devs);
+	/* A-EON: only in verbose mode */
+	if (mode == 1)
+		printf("Found %d device(s).\n", scsi_max_devs);
 #ifndef CONFIG_SPL_BUILD
 	setenv_ulong("scsidevs", scsi_max_devs);
 #endif
@@ -574,6 +619,23 @@ void scsi_setup_test_unit_ready(ccb * pccb)
 	pccb->cmd[5]=0;
 	pccb->cmdlen=6;
 	pccb->msgout[0]=SCSI_IDENTIFY; /* NOT USED */
+}
+
+/*
+ * A-EON: START STOP UNIT with LoEj and Start set (spin up and load the medium),
+ * sent to removable drives by scsi_scan.
+ *
+ */
+void scsi_setup_start(ccb *pccb)
+{
+	pccb->cmd[0] = SCSI_START_STP;
+	pccb->cmd[1] = pccb->lun << 5;
+	pccb->cmd[2] = 0;
+	pccb->cmd[3] = 0;
+	pccb->cmd[4] = 3;
+	pccb->cmd[5] = 0;
+	pccb->cmdlen = 6;
+	pccb->msgout[0] = SCSI_IDENTIFY; /* NOT USED */
 }
 
 void scsi_setup_read_ext(ccb * pccb, unsigned long start, unsigned short blocks)

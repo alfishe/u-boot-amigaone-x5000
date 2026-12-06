@@ -386,6 +386,30 @@ extern "C" {			/* Use "C" linkage when in C++ mode */
 			     RMSREGS * sregs);
 	void X86API BE_exit(void);
 
+/*
+ * A-EON build: VESA mode set-up after the video BIOS has run (bios.c).
+ * vesa_set_mode() returns a summary of the VBE mode information of the mode
+ * it set, or NULL; the result is also left in fb_mode_info.
+ */
+	struct vesa_mode {
+		u32 phys_base;		/* 0x00 linear frame buffer (bus address) */
+		int x_res;		/* 0x04 */
+		int y_res;		/* 0x08 */
+		int bits_per_pixel;	/* 0x0c */
+		int bytes_per_line;	/* 0x10 */
+		u16 red_mask;		/* 0x14 mask of the colour in the top bits of a byte */
+		u16 red_pos;		/* 0x16 */
+		u16 green_mask;		/* 0x18 */
+		u16 green_pos;		/* 0x1a */
+		u16 blue_mask;		/* 0x1c */
+		u16 blue_pos;		/* 0x1e */
+	};
+
+	extern struct vesa_mode *fb_mode_info;
+	struct vesa_mode *vesa_set_mode(int mode);
+	int BootVideoCardBIOS(pci_dev_t pcidev, BE_VGAInfo **pVGAInfo,
+			      int cleanUp);
+
 #ifdef  __cplusplus
 }				/* End of "C" linkage for C++       */
 #endif

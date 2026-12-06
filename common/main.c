@@ -243,7 +243,8 @@ static int abortboot_normal(int bootdelay)
 }
 # endif	/* CONFIG_AUTOBOOT_KEYED */
 
-static int abortboot(int bootdelay)
+/* A-EON: no longer called (see process_boot_delay) */
+static int __maybe_unused abortboot(int bootdelay)
 {
 #ifdef CONFIG_AUTOBOOT_KEYED
 	return abortboot_keyed(bootdelay);
@@ -391,17 +392,14 @@ static void process_boot_delay(void)
 
 	debug ("### main_loop: bootcmd=\"%s\"\n", s ? s : "<UNDEFINED>");
 
-	if (bootdelay != -1 && s && !abortboot(bootdelay)) {
-#if defined(CONFIG_AUTOBOOT_KEYED) && !defined(CONFIG_AUTOBOOT_KEYED_CTRLC)
-		int prev = disable_ctrlc(1);	/* disable Control C checking */
-#endif
-
-		run_command_list(s, -1, 0);
-
-#if defined(CONFIG_AUTOBOOT_KEYED) && !defined(CONFIG_AUTOBOOT_KEYED_CTRLC)
-		disable_ctrlc(prev);	/* restore Control C checking */
-#endif
-	}
+	/*
+	 * A-EON: no countdown and no bootcmd here. The boot menu runs from
+	 * "preboot"; when it returns to the prompt with autoboot enabled, the
+	 * console is moved to serial and VGA.
+	 *
+	 */
+	if (bootdelay != -1 && s)
+		run_command("setenv stdout serial,vga", 0);
 
 #ifdef CONFIG_MENUKEY
 	if (menukey == CONFIG_MENUKEY) {
@@ -412,6 +410,9 @@ static void process_boot_delay(void)
 #endif /* CONFIG_MENUKEY */
 }
 #endif /* CONFIG_BOOTDELAY */
+
+/* A-EON: drivers/video/cfb_console.c, 1 while a VGA card drives the console */
+extern int emu_pci_vga_good;
 
 void main_loop(void)
 {
@@ -454,7 +455,11 @@ void main_loop(void)
 
 #ifdef CONFIG_PREBOOT
 	p = getenv("preboot");
-	if (p != NULL) {
+	/*
+	 * A-EON: preboot (the AmigaOne boot menu) only runs with a VGA console;
+	 * emu_pci_vga_good is cleared by drv_video_init.
+	 */
+	if (p != NULL && emu_pci_vga_good == 1) {
 # ifdef CONFIG_AUTOBOOT_KEYED
 		int prev = disable_ctrlc(1);	/* disable Control C checking */
 # endif
@@ -997,6 +1002,9 @@ int readline (const char *const prompt)
 }
 
 
+/* A-EON: set by boota (common/cmd_amigaboot.c) when it found nothing to boot */
+extern char amb_no_dev;
+
 int readline_into_buffer(const char *const prompt, char *buffer, int timeout)
 {
 	char *p = buffer;
@@ -1017,8 +1025,14 @@ int readline_into_buffer(const char *const prompt, char *buffer, int timeout)
 			initted = 1;
 		}
 
-		if (prompt)
+		if (prompt) {
+			/* A-EON: report a failed boota */
+			if (amb_no_dev) {
+				puts("No boot device found\n");
+				amb_no_dev = 0;
+			}
 			puts (prompt);
+		}
 
 		rc = cread_line(prompt, p, &len, timeout);
 		return rc < 0 ? rc : len;
@@ -1033,6 +1047,11 @@ int readline_into_buffer(const char *const prompt, char *buffer, int timeout)
 
 	/* print prompt */
 	if (prompt) {
+		/* A-EON: report a failed boota */
+		if (amb_no_dev) {
+			amb_no_dev = 0;
+			puts("No boot device found\n");
+		}
 		plen = strlen (prompt);
 		puts (prompt);
 	}

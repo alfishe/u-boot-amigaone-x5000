@@ -43,7 +43,8 @@ static inline void sdelay(unsigned long sec)
 		mdelay(1000);
 }
 
-static void fsl_sata_dump_sfis(struct sata_fis_d2h *s)
+/* A-EON: unused, see fsl_ata_exec_ata_cmd */
+static void __maybe_unused fsl_sata_dump_sfis(struct sata_fis_d2h *s)
 {
 	printf("Status FIS dump:\n\r");
 	printf("fis_type:		%02x\n\r", s->fis_type);
@@ -255,7 +256,8 @@ int init_sata(int dev)
 	return 0;
 }
 
-static void fsl_sata_dump_regs(fsl_sata_reg_t __iomem *reg)
+/* A-EON: unused, see fsl_ata_exec_ata_cmd */
+static void __maybe_unused fsl_sata_dump_regs(fsl_sata_reg_t __iomem *reg)
 {
 	printf("\n\rSATA:           %08x\n\r", (u32)reg);
 	printf("CQR:            %08x\n\r", in_le32(&reg->cqr));
@@ -421,9 +423,11 @@ static int fsl_ata_exec_ata_cmd(struct fsl_sata *sata, struct sata_fis_h2d *cfis
 
 	if (val32) {
 		u32 der;
-		fsl_sata_dump_sfis((struct sata_fis_d2h *)cmd_desc->sfis);
+		/*
+		 * A-EON: no status FIS or register dump
+		 *
+		 */
 		printf("CE at device\n\r");
-		fsl_sata_dump_regs(reg);
 		der = in_le32(&reg->der);
 		out_le32(&reg->cer, val32);
 		out_le32(&reg->der, der);
@@ -846,3 +850,152 @@ int scan_sata(int dev)
 	free((void *)id);
 	return 0;
 }
+
+#ifdef CONFIG_SCSI_FSL_SATA
+/*
+ * X5000 (A-EON): the SCSI layer (cmd_scsi.c) on top of the two SATA ports, so that ATAPI
+ * drives (CD/DVD) can be used through "scsi" and the boot menu. SCSI target n is SATA
+ * port n; the CDB goes out as an ATA PACKET command. It follows fsl_ata_exec_ata_cmd()
+ * above.
+ */
+#include <scsi.h>
+#include <asm/errno.h>
+
+int scsi_exec(ccb *pccb)
+{
+	struct fsl_sata *sata;
+	fsl_sata_reg_t __iomem *reg;
+	cmd_hdr_entry_t *cmd_hdr;
+	cmd_desc_t *cmd_desc;
+	sata_fis_h2d_t *h2d;
+	prd_entry_t *prde;
+	u32 ext_c_ddc;
+	u32 prde_count;
+	u32 val32;
+	u32 ttl;
+	int len;
+	u8 *buffer;
+	int ret = 0;
+	int i;
+
+	if (pccb->target >= CONFIG_SYS_SATA_MAX_DEVICE)
+		return 0;
+	sata = sata_dev_desc[pccb->target].priv;
+	if (!sata)
+		return 0;
+	/* no link: nothing to do */
+	if (likely(!sata->link))
+		return 0;
+	reg = sata->reg_base;
+	buffer = pccb->pdata;
+	len = pccb->datalen;
+
+	/* Check xfer length */
+	if (len > SATA_HC_MAX_XFER_LEN) {
+		printf("max transfer length is 64MB\n\r");
+		return 0;
+	}
+	cmd_desc = sata->cmd_desc;
+	h2d = (sata_fis_h2d_t *)cmd_desc->cfis;
+	memset((void *)h2d, 0, SATA_HC_CMD_DESC_CFIS_SIZE);
+	h2d->fis_type = SATA_FIS_TYPE_REGISTER_H2D;
+	h2d->pm_port_c = 0x80;
+	h2d->command = ATA_CMD_PACKET;
+
+	/* The CDB goes into the ATAPI command area */
+	memset((void *)cmd_desc->acmd, 0, SATA_HC_CMD_DESC_ACMD_SIZE + SATA_HC_CMD_DESC_RES);
+	memcpy((void *)cmd_desc->acmd, pccb->cmd, pccb->cmdlen);
+
+	/* Setup the PRD table */
+	prde = (prd_entry_t *)cmd_desc->prdt;
+	memset((void *)prde, 0, sizeof(struct prdt));
+
+	prde_count = 0;
+	ttl = len ? len : 12;	/* no data: transfer length of the 12-byte CDB */
+	for (i = 0; i < SATA_HC_MAX_PRD_DIRECT; i++) {
+		if (!len)
+			break;
+		prde->dba = cpu_to_le32((u32)buffer & ~0x3);
+		if (len < PRD_ENTRY_MAX_XFER_SZ) {
+			ext_c_ddc = PRD_ENTRY_DATA_SNOOP | len;
+			prde->ext_c_ddc = cpu_to_le32(ext_c_ddc);
+			prde_count++;
+			prde++;
+			break;
+		} else {
+			ext_c_ddc = PRD_ENTRY_DATA_SNOOP; /* 4M bytes */
+			prde->ext_c_ddc = cpu_to_le32(ext_c_ddc);
+			buffer += PRD_ENTRY_MAX_XFER_SZ;
+			len -= PRD_ENTRY_MAX_XFER_SZ;
+			prde_count++;
+			prde++;
+		}
+	}
+
+	/* Setup the command slot of cmd hdr */
+	cmd_hdr = (cmd_hdr_entry_t *)&sata->cmd_hdr->cmd_slot[0];
+	cmd_hdr->cda = cpu_to_le32((u32)cmd_desc & ~0x3);
+	val32 = prde_count << CMD_HDR_PRD_ENTRY_SHIFT;
+	val32 |= sizeof(sata_fis_h2d_t);
+	cmd_hdr->prde_fis_len = cpu_to_le32(val32);
+	cmd_hdr->ttl = cpu_to_le32(ttl);
+	val32 = CMD_HDR_ATTR_RES | CMD_HDR_ATTR_SNOOP | CMD_HDR_ATTR_ATAPI | CMD_HDR_ATTR_TAG;
+	cmd_hdr->attribute = cpu_to_le32(val32);
+
+	/* Make sure cmd desc and cmd slot valid before commmand issue */
+	sync();
+
+	/* PMP*/
+	val32 = (u32)(h2d->pm_port_c & 0x0f);
+	out_le32(&reg->cqpmp, val32);
+
+	/* Wait no active */
+	if (ata_wait_register(&reg->car, 1, 0, 10000))
+		printf("Wait no active time out\n\r");
+
+	/* Issue command */
+	if (!(in_le32(&reg->cqr) & 1))
+		out_le32(&reg->cqr, 1);
+
+	/* Wait command completed for 10s */
+	if (ata_wait_register(&reg->ccr, 1, 1, 10000))
+		printf("SCSI command time out\n\r");
+
+	val32 = in_le32(&reg->cer);
+	if (val32) {
+		u32 der, hstatus, hcontrol;
+
+		hstatus = in_le32(&reg->hstatus);
+		der = in_le32(&reg->der);
+		hcontrol = in_le32(&reg->hcontrol);
+		/* a data overrun is normal for ATAPI (allocation length > data sent) */
+		if (!(hstatus & HSTATUS_DATA_OVERRUN))
+			printf("CE at device 0x%x\n", hstatus);
+		/* pulse the controller's clear-error bit */
+		out_le32(&reg->hcontrol, hcontrol | 0x08000000);
+		out_le32(&reg->hcontrol, hcontrol & ~0x08000000);
+		out_le32(&reg->serror, in_le32(&reg->serror));
+		out_le32(&reg->cer, val32);
+		out_le32(&reg->der, der);
+		ret = (hstatus & HSTATUS_DATA_OVERRUN) ? 0 : -EIO;
+	}
+
+	/* Clear complete flags */
+	val32 = in_le32(&reg->ccr);
+	out_le32(&reg->ccr, val32);
+
+	return ret == 0;
+}
+
+void scsi_low_level_init(int busdevfunc)
+{
+}
+
+void scsi_bus_reset(void)
+{
+}
+
+void scsi_print_error(ccb *pccb)
+{
+}
+#endif /* CONFIG_SCSI_FSL_SATA */

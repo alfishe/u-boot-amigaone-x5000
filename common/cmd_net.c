@@ -100,7 +100,11 @@ U_BOOT_CMD(
 );
 #endif
 
-#if defined(CONFIG_CMD_NFS)
+/*
+ * A-EON: no nfs command, while net/nfs.c is still linked (autoload with
+ * bootfile type NFS still works).
+ */
+#if defined(CONFIG_CMD_NFS) && 0
 static int do_nfs(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 {
 	return netboot_common(NFS, cmdtp, argc, argv);

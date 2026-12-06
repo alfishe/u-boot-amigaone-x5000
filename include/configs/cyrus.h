@@ -11,8 +11,8 @@
 
 #define CONFIG_CYRUS
 
-/* X5000: the ppc-elf libgcc is not built -mrelocatable; use U-Boot's own helpers */
-#define CONFIG_USE_PRIVATE_LIBGCC
+/* A-EON: no CONFIG_USE_PRIVATE_LIBGCC: the toolchain's libgcc.a (gcc 4.7.3, built with
+ * -mrelocatable-lib) provides __lshrdi3/__ashldi3. */
 
 #define CONFIG_PHYS_64BIT
 
@@ -468,6 +468,89 @@
 #define CONFIG_CMD_MII
 #define CONFIG_CMD_PING
 #define CONFIG_CMD_REGINFO
+
+/*
+ * X5000: the rest of the command set (89 commands in total).
+ * The set is config_cmd_default.h without bdinfo, fpga, flash, imls and setgetdcr.
+ */
+#define CONFIG_CMD_BOOTD	/* boot, bootd */
+#define CONFIG_CMD_CONSOLE	/* coninfo */
+#define CONFIG_CMD_ECHO
+#define CONFIG_CMD_EDITENV
+#define CONFIG_CMD_IMI		/* iminfo */
+#define CONFIG_CMD_ITEST
+#define CONFIG_CMD_LOADB	/* loadb, loadx, loady */
+#define CONFIG_CMD_LOADS
+#define CONFIG_CMD_MEMORY	/* md mm nm mw cp cmp base loop */
+#define CONFIG_CMD_MISC		/* sleep */
+#define CONFIG_CMD_NET		/* bootp, tftpboot */
+#define CONFIG_CMD_NFS		/* net/nfs.c strings are present */
+#define CONFIG_CMD_RUN
+#define CONFIG_CMD_SAVEENV
+#define CONFIG_CMD_SOURCE
+#define CONFIG_CMD_XIMG		/* imxtract */
+#define CONFIG_CMD_ELF		/* bootelf, bootvx */
+#define CONFIG_CMD_EXT4
+#define CONFIG_CMD_FS_GENERIC	/* load, ls */
+#define CONFIG_FS_ISO9660	/* A-EON: fs/iso9660, fstypes[] entry 4 */
+#define CONFIG_CMD_PART
+#define CONFIG_CMD_READ
+#define CONFIG_CMD_SETEXPR
+#define CONFIG_REGEX		/* setexpr sub/gsub strings are present */
+#define CONFIG_CMD_BMP
+#define CONFIG_CMD_BOOTMENU	/* ANSI terminal bootmenu */
+#define CONFIG_MENU
+#define CONFIG_CMD_AMIGABOOT	/* A-EON: amigabootmenu, boota, bootmorphos */
+#define CONFIG_CMD_STARTOS	/* A-EON: startlinux, startamigaos, startamigaclassic, sysinfo */
+#define CONFIG_API		/* "UBootAPI" signature */
+#define CONFIG_SYS_MMC_MAX_DEVICE	1
+
+/* partition tables: Amiga RDB, Mac, ISO/El Torito, DOS, EFI/GPT (strings present) */
+#define CONFIG_AMIGA_PARTITION
+#define CONFIG_MAC_PARTITION
+#define CONFIG_ISO_PARTITION
+#define CONFIG_EFI_PARTITION
+#define CONFIG_PARTITION_UUIDS
+
+/*
+ * SCSI layer on top of the SATA controllers: scsi_exec() in drivers/block/fsl_sata.c.
+ * cmd_scsi.c is unchanged; its PCI scsi_init() runs with an empty controller list, so
+ * pci_find_device() is never called and busdevfunc stays 0: scsi_init() calls
+ * scsi_low_level_init(0).
+ *
+ * scsi_scan() walks 8 targets, the device table has 8 entries.
+ */
+#define CONFIG_CMD_SCSI
+#define CONFIG_SCSI
+#define CONFIG_SCSI_FSL_SATA
+#define CONFIG_SCSI_DEV_LIST
+#define CONFIG_SYS_SCSI_MAX_SCSI_ID	8
+#define CONFIG_SYS_SCSI_MAX_LUN		1
+#define CONFIG_SYS_SCSI_MAX_DEVICE	(CONFIG_SYS_SCSI_MAX_SCSI_ID * CONFIG_SYS_SCSI_MAX_LUN)
+
+/* video: PCI(e) VGA card run through the x86 BIOS emulator, VESA mode, CFB console */
+#define CONFIG_VIDEO
+#define CONFIG_BIOSEMU
+#define CONFIG_VIDEO_VESA
+#define CONFIG_CFB_CONSOLE
+#define CONFIG_VGA_AS_SINGLE_DEVICE
+#define CONFIG_VIDEO_BMP_GZIP
+/* A-EON: maximum logo size */
+#define CONFIG_SYS_VIDEO_LOGO_MAX_SIZE	0x96400
+/* no CONFIG_SYS_CONSOLE_INFO_QUIET: console_init_r prints In/Out/Err */
+/*
+ * A-EON console (drivers/video/cfb_console.c):
+ * ANSI escapes and a software cursor, little endian frame buffer (byte swapped
+ * glyph patterns), black on grey
+ * (video_set_lut(0, 0xaa, 0xaa, 0xaa) in drv_video_init)
+ */
+#define CONFIG_CFB_CONSOLE_ANSI
+#define CONFIG_VIDEO_SW_CURSOR
+#define VIDEO_FB_LITTLE_ENDIAN
+#define CONFIG_SYS_CONSOLE_FG_COL	0x00
+#define CONFIG_SYS_CONSOLE_BG_COL	0xaa
+#define VIDEO_IO_OFFSET			CONFIG_SYS_PCIE1_IO_VIRT
+#define CONFIG_SYS_ISA_IO_BASE_ADDRESS	VIDEO_IO_OFFSET
 
 #ifdef CONFIG_PCI
 #define CONFIG_CMD_PCI

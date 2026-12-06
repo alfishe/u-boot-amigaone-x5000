@@ -39,7 +39,8 @@
  * This is the timeout to allow for submitting an urb in ms. We allow more
  * time for a BULK device to react - some are slow.
  */
-#define USB_TIMEOUT_MS(pipe) (usb_pipebulk(pipe) ? 5000 : 1000)
+/* A-EON: 100 ms instead of 1000 for non-bulk pipes (used by ehci-hcd.c) */
+#define USB_TIMEOUT_MS(pipe) (usb_pipebulk(pipe) ? 5000 : 100)
 
 /* device request (setup) */
 struct devrequest {
@@ -154,6 +155,12 @@ enum usb_init_type {
 
 int usb_lowlevel_init(int index, enum usb_init_type init, void **controller);
 int usb_lowlevel_stop(int index);
+/* A-EON: USB core backport from upstream master of 2015-04-14 */
+#ifdef CONFIG_MUSB_HOST
+void usb_reset_root_port(void);
+#else
+#define usb_reset_root_port()
+#endif
 
 int submit_bulk_msg(struct usb_device *dev, unsigned long pipe,
 			void *buffer, int transfer_len);
@@ -226,7 +233,8 @@ int usb_host_eth_scan(int mode);
 #ifdef CONFIG_USB_KEYBOARD
 
 int drv_usb_kbd_init(void);
-int usb_kbd_deregister(void);
+/* backport: upstream 8a8a2257ec55 (2014-09-20) */
+int usb_kbd_deregister(int force);
 
 #endif
 /* routines */

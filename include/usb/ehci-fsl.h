@@ -11,6 +11,9 @@
 
 #include <asm/processor.h>
 
+/* backport v2014.07 (15231f6dd1), for drivers/usb/host/ehci-fsl.c (A-EON USB backport) */
+#define CONTROL_REGISTER_W1C_MASK       0x00020000  /* W1C: PHY_CLK_VALID */
+
 /* Global offsets */
 #define FSL_SKIP_PCI		0x100
 
@@ -270,5 +273,12 @@ struct usb_ehci {
 
 /* Board-specific initialization */
 int board_ehci_hcd_init(int port);
+
+/*
+ * backport v2014.07 (896720ceb2): increasing TX FIFO threshold value from 2 to 4 decreases
+ * data burst rate with which data packets are posted from the TX
+ * latency FIFO to compensate for latencies in DDR pipeline during DMA
+ */
+#define TXFIFOTHRESH		4
 
 #endif /* _EHCI_FSL_H */

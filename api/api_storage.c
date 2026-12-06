@@ -99,11 +99,18 @@ void dev_stor_init(void)
 static int dev_stor_get(int type, int first, int *more, struct device_info *di)
 {
 	int found = 0;
-	*more = 0;
-
 	int i;
 
 	block_dev_desc_t *dd;
+
+	/*
+	 * A-EON: an inactive device (DEV_TYPE_UNKNOWN) is skipped by enumerating
+	 * on from it instead of ending the group.
+	 *
+	 */
+again:
+	found = 0;
+	*more = 0;
 
 	if (first) {
 		di->cookie = (void *)get_dev(specs[type].name, 0);
@@ -111,6 +118,12 @@ static int dev_stor_get(int type, int first, int *more, struct device_info *di)
 			return 0;
 		else
 			found = 1;
+
+		/* provide hint if there are more devices in
+		 * this group to enumerate */
+		/* backport: upstream ce2a07b77c (2015-09-14) */
+		if (1 < specs[type].max_dev)
+			*more = 1;
 
 	} else {
 		for (i = 0; i < specs[type].max_dev; i++)
@@ -146,7 +159,8 @@ static int dev_stor_get(int type, int first, int *more, struct device_info *di)
 			dd = (block_dev_desc_t *)di->cookie;
 			if (dd->type == DEV_TYPE_UNKNOWN) {
 				debugf("device instance exists, but is not active..");
-				found = 0;
+				first = 0;
+				goto again;
 			} else {
 				di->di_stor.block_count = dd->lba;
 				di->di_stor.block_size = dd->blksz;

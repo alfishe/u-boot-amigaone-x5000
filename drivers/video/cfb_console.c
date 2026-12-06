@@ -623,7 +623,8 @@ static void video_drawchars(int xx, int yy, unsigned char *s, int count)
 	}
 }
 
-static inline void video_drawstring(int xx, int yy, unsigned char *s)
+/* A-EON: global, called by cmd_startos.c */
+void video_drawstring(int xx, int yy, unsigned char *s)
 {
 	video_drawchars(xx, yy, s, strlen((char *) s));
 }
@@ -648,10 +649,30 @@ static void video_invertchar(int xx, int yy)
 	int firsty = yy * VIDEO_LINE_LEN;
 	int lasty = (yy + VIDEO_FONT_HEIGHT) * VIDEO_LINE_LEN;
 	int x, y;
-	for (y = firsty; y < lasty; y += VIDEO_LINE_LEN) {
-		for (x = firstx; x < lastx; x++) {
-			u8 *dest = (u8 *)(video_fb_address) + x + y;
-			*dest = ~*dest;
+
+	/*
+	 * A-EON: in 16 bpp the cursor swaps the two
+	 * console colours 0x55ad and 0x5764 and inverts any other pixel.
+	 */
+	if (VIDEO_DATA_FORMAT == GDF_16BIT_565RGB) {
+		for (y = firsty; y < lasty; y += VIDEO_LINE_LEN) {
+			for (x = firstx / 2; x < lastx / 2; x++) {
+				u16 *dest = (u16 *)(video_fb_address + y) + x;
+
+				if (*dest == 0x55ad)
+					*dest = 0x5764;
+				else if (*dest == 0x5764)
+					*dest = 0x55ad;
+				else
+					*dest = ~*dest;
+			}
+		}
+	} else {
+		for (y = firsty; y < lasty; y += VIDEO_LINE_LEN) {
+			for (x = firstx; x < lastx; x++) {
+				u8 *dest = (u8 *)(video_fb_address) + x + y;
+				*dest = ~*dest;
+			}
 		}
 	}
 }
@@ -703,6 +724,15 @@ void console_cursor(int state)
 #ifndef VIDEO_HW_RECTFILL
 static void memsetl(int *p, int c, int v)
 {
+	/*
+	 * A-EON: the fill pattern is converted to the
+	 * little endian frame buffer here.
+	 */
+	if (VIDEO_PIXEL_SIZE == 4)
+		v = SWAP32(v);
+	else if (VIDEO_PIXEL_SIZE == 2)
+		v = SHORTSWAP32(v);
+
 	while (c--)
 		*(p++) = v;
 }
@@ -944,7 +974,13 @@ static void parse_putc(const char c)
 		CURSOR_SET;
 }
 
-void video_putc(const char c)
+/*
+ * A-EON: the stdio methods take the device, as in U-Boot v2014.10
+ * (upstream 709ea543b924). Needs the v2014.10 struct stdio_dev
+ * (include/stdio_dev.h) and callers (common/console.c).
+ *
+ */
+void video_putc(struct stdio_dev *dev, const char c)
 {
 #ifdef CONFIG_CFB_CONSOLE_ANSI
 	int i;
@@ -1158,12 +1194,12 @@ void video_putc(const char c)
 		flush_cache(VIDEO_FB_ADRS, VIDEO_SIZE);
 }
 
-void video_puts(const char *s)
+void video_puts(struct stdio_dev *dev, const char *s)
 {
 	int count = strlen(s);
 
 	while (count--)
-		video_putc(*s++);
+		video_putc(dev, *s++);
 }
 
 /*
@@ -2196,10 +2232,17 @@ static int video_init(void)
 			(CONSOLE_BG_COL >> 3));
 		break;
 	case GDF_32BIT_X888RGB:
-		fgx =	(CONSOLE_FG_COL << 16) |
+		/*
+		 * A-EON: the colour is repeated in the top byte too, as for
+		 * 24 bpp
+		 *
+		 */
+		fgx =	(CONSOLE_FG_COL << 24) |
+			(CONSOLE_FG_COL << 16) |
 			(CONSOLE_FG_COL <<  8) |
 			 CONSOLE_FG_COL;
-		bgx =	(CONSOLE_BG_COL << 16) |
+		bgx =	(CONSOLE_BG_COL << 24) |
+			(CONSOLE_BG_COL << 16) |
 			(CONSOLE_BG_COL <<  8) |
 			 CONSOLE_BG_COL;
 		break;
@@ -2214,6 +2257,8 @@ static int video_init(void)
 			 CONSOLE_BG_COL;
 		break;
 	}
+	/* A-EON: report the console colours */
+	printf("bgx = 0x%x fgx = 0x%x\n", bgx, fgx);
 	eorx = fgx ^ bgx;
 
 	video_clear();
@@ -2249,6 +2294,17 @@ int __board_video_skip(void)
 int board_video_skip(void)
 	__attribute__ ((weak, alias("__board_video_skip")));
 
+/*
+ * A-EON: 1 while a VGA card drives the console. Cleared below when no
+ * card was found; main_loop skips "preboot" (the boot menu) and
+ * amigabootmenu refuses to run without it.
+ *
+ *
+ *
+ *
+ */
+int emu_pci_vga_good = 1;
+
 int drv_video_init(void)
 {
 	int skip_dev_init;
@@ -2269,8 +2325,12 @@ int drv_video_init(void)
 	skip_dev_init |= (VIDEO_KBD_INIT_FCT == -1);
 #endif
 
-	if (skip_dev_init)
+	if (skip_dev_init) {
+		/* A-EON: no VGA console */
+		printf("No VGA - Required for AmigaBoot\n");
+		emu_pci_vga_good = 0;
 		return 0;
+	}
 
 	/* Init vga device */
 	memset(&console_dev, 0, sizeof(console_dev));
@@ -2279,8 +2339,10 @@ int drv_video_init(void)
 	console_dev.flags = DEV_FLAGS_OUTPUT | DEV_FLAGS_SYSTEM;
 	console_dev.putc = video_putc;	/* 'putc' function */
 	console_dev.puts = video_puts;	/* 'puts' function */
-	console_dev.tstc = NULL;	/* 'tstc' function */
-	console_dev.getc = NULL;	/* 'getc' function */
+	/*
+	 * A-EON: tstc and getc stay NULL from the memset, as in U-Boot
+	 * v2014.10
+	 */
 
 #if !defined(CONFIG_VGA_AS_SINGLE_DEVICE)
 	/* Also init console device */

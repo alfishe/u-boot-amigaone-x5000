@@ -238,8 +238,9 @@ void X86API BE_wrl(u32 addr, u32 val)
 
 #define IS_TIMER_PORT(port) (0x40 <= port && port <= 0x43)
 #define IS_CMOS_PORT(port)  (0x70 <= port && port <= 0x71)
-/*#define IS_VGA_PORT(port)   (_BE_env.emulateVGA && 0x3C0 <= port && port <= 0x3DA)*/
-#define IS_VGA_PORT(port)   (0x3C0 <= port && port <= 0x3DA)
+/* A-EON build: VGA ports are emulated only when emulateVGA is set */
+#define IS_VGA_PORT(port)   (_BE_env.emulateVGA && 0x3C0 <= port && port <= 0x3DA)
+/*#define IS_VGA_PORT(port)   (0x3C0 <= port && port <= 0x3DA)*/
 #define IS_PCI_PORT(port)   (0xCF8 <= port && port <= 0xCFF)
 #define IS_SPKR_PORT(port)  (port == 0x61)
 
@@ -576,6 +577,8 @@ u8 X86API BE_inb(X86EMU_pioAddr port)
 		DB(printf("Can not interept CMOS port now!\n");)
 	else if (IS_PCI_PORT(port))
 		val = PCI_inp(port, REG_READ_BYTE);
+	else if (port == 0x3b4 || port == 0x3b5)	/* A-EON build: no MDA CRTC */
+		val = 0xff;
 	else if (port < 0x100) {
 		DB(printf("WARN: INVALID inb.%04X -> %02X\n", (u16) port, val);)
 		val = LOG_inpb(port);

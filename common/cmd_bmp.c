@@ -196,7 +196,8 @@ static int bmp_info(ulong addr)
 		bmp = gunzip_bmp(addr, &len, &bmp_alloc_addr);
 
 	if (bmp == NULL) {
-		printf("There is no valid bmp file at the given address\n");
+		/* A-EON: "NULL - " prefix */
+		printf("NULL - There is no valid bmp file at the given address\n");
 		return 1;
 	}
 
@@ -233,7 +234,13 @@ int bmp_display(ulong addr, int x, int y)
 		bmp = gunzip_bmp(addr, &len, &bmp_alloc_addr);
 
 	if (!bmp) {
-		printf("There is no valid bmp file at the given address\n");
+		/*
+		 * A-EON: the same message as their boot menu's (cmd_amigaboot.c).
+		 *
+		 *
+		 *
+		 */
+		printf(" Not bmp - There is no valid bmp file at the given address\n");
 		return 1;
 	}
 

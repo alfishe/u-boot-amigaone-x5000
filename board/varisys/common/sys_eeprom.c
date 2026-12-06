@@ -101,7 +101,7 @@ void show_eeprom(void)
 		e.date[3] & 0x80 ? "PM" : "");
 
 	/* Show MAC addresses  */
-	for (i = 0; i < min(e.mac_count, (u8)MAX_NUM_PORTS); i++) {
+	for (i = 0; i < min(e.mac_count, MAX_NUM_PORTS); i++) {
 		u8 *p = e.mac[i];
 
 		printf("Eth%u: %02x:%02x:%02x:%02x:%02x:%02x\n", i,
@@ -209,7 +209,7 @@ static int prog_eeprom(void)
 	 */
 	for (i = 0, p = &e; i < sizeof(e); i += 8, p += 8) {
 		ret = i2c_write(eeprom_addr, i, eeprom_addr_len,
-			p, min((int)(sizeof(e) - i), 8));
+			p, min((sizeof(e) - i), 8));
 		if (ret)
 			break;
 		udelay(5000);	/* 5ms write cycle timing */
@@ -444,13 +444,13 @@ int mac_read_from_eeprom_common(void)
 
 	if (read_eeprom()) {
 		printf("Read failed.\n");
-		return 0;
+		return -1;
 	}
 
 	if (!is_valid) {
 		printf("Invalid ID (%02x %02x %02x %02x)\n",
 		       e.id[0], e.id[1], e.id[2], e.id[3]);
-		return 0;
+		return -1;
 	}
 
 	crc = crc32(0, (void *)&e, crc_offset);
@@ -458,7 +458,7 @@ int mac_read_from_eeprom_common(void)
 	if (crc != be32_to_cpu(*crcp)) {
 		printf("CRC mismatch (%08x != %08x)\n", crc,
 			be32_to_cpu(e.crc));
-		return 0;
+		return -1;
 	}
 
 	/*
@@ -469,7 +469,7 @@ int mac_read_from_eeprom_common(void)
 	if (e.version == 0)
 		memset(e.mac[8], 0xff, 6);
 
-	for (i = 0; i < min(e.mac_count, (u8)MAX_NUM_PORTS); i++) {
+	for (i = 0; i < min(e.mac_count, MAX_NUM_PORTS); i++) {
 		if (memcmp(&e.mac[i], "\0\0\0\0\0\0", 6) &&
 		    memcmp(&e.mac[i], "\xFF\xFF\xFF\xFF\xFF\xFF", 6)) {
 			char ethaddr[18];
@@ -493,6 +493,17 @@ int mac_read_from_eeprom_common(void)
 
 	printf("%c%c%c%c v%u\n", e.id[0], e.id[1], e.id[2], e.id[3],
 		be32_to_cpu(e.version));
+
+	/*
+	 * Now we need to upconvert the data into v1 format.  We do this last so
+	 * that at boot time, U-Boot will still say "NXID v0".
+	 * (update_crc() is called here, as in the Freescale code of
+	 * v2014.04.)
+	 */
+	if (e.version == 0) {
+		e.version = NXID_VERSION;
+		update_crc();
+	}
 
 	return 0;
 }

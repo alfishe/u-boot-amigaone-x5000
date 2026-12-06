@@ -12,6 +12,8 @@
 #include <fsl_mdio.h>
 #include <malloc.h>
 #include <fdt_support.h>
+#include "../../freescale/common/fman.h"
+#include "cyrus.h"
 
 #ifdef CONFIG_FMAN_ENET
 
@@ -49,6 +51,31 @@ static void cyrus_phy_tuning(int phy)
 	miiphy_write(DEFAULT_FM_MDIO_NAME, phy, 0xc, 0x0000);
 	/* force re-negotiation */
 	miiphy_write(DEFAULT_FM_MDIO_NAME, phy, 0x0, 0x1340);
+}
+
+/*
+ * A-EON build: point the two
+ * RGMII ports at their PHY nodes and enable the EMI1 RGMII MDIO node in the
+ * device tree, as the Freescale corenet boards do.
+ */
+void board_ft_fman_fixup_port(void *fdt, char *compat, phys_addr_t addr,
+			      enum fm_port port, int offset)
+{
+	switch (port) {
+	case FIRST_PORT:
+		fdt_set_phy_handle(fdt, compat, addr, "phy_rgmii_0");
+		break;
+	case SECOND_PORT:
+		fdt_set_phy_handle(fdt, compat, addr, "phy_rgmii_1");
+		break;
+	default:
+		break;
+	}
+}
+
+void fdt_fixup_board_enet(void *fdt)
+{
+	fdt_status_okay_by_alias(fdt, "emi1_rgmii");
 }
 #endif
 

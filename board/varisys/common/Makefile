@@ -18,6 +18,8 @@ ifdef MINIMAL
 obj- := __dummy__.o
 else
 ifndef CONFIG_SPL_BUILD
+# X5000: fdt_set_phy_handle() for cyrus/eth.c
+obj-$(CONFIG_FMAN_ENET)	+= ../../freescale/common/fman.o
 obj-$(CONFIG_ID_EEPROM)	+= sys_eeprom.o
 endif
 endif
