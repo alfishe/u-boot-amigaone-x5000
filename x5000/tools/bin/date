@@ -1,0 +1,6 @@
+#!/bin/sh
+# Pin the build time to that of A-EON's build: "U-Boot 2014.04 (Oct 17 2016 - 08:22:22)".
+# Only calls without -d/-r get the fixed time; U-Boot's Makefile uses +FORMAT calls.
+# Needs GNU date (Linux).
+for a in "$@"; do case "$a" in -d*|-r*|--date*|--reference*) exec /bin/date "$@";; esac; done
+exec /bin/date -d '2016-10-17 08:22:22' "$@"
