@@ -633,7 +633,10 @@ libs-y += $(if $(BOARDDIR),board/$(BOARDDIR)/)
 
 libs-y := $(sort $(libs-y))
 
-u-boot-dirs	:= $(patsubst %/,%,$(filter %/, $(libs-y))) tools examples
+# X5000: no standalone examples. They are not part of u-boot.bin, and they do not link with
+# the ppc-elf gcc 4.7.3 libgcc, which lacks the _savegpr/_restgpr routines (U-Boot itself
+# gets them from arch/powerpc/lib/crtsavres.S).
+u-boot-dirs	:= $(patsubst %/,%,$(filter %/, $(libs-y))) tools
 
 u-boot-alldirs	:= $(sort $(u-boot-dirs) $(patsubst %/,%,$(filter %/, $(libs-))))
 

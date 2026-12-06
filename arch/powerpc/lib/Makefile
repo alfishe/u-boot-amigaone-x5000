@@ -22,6 +22,7 @@ obj-y += cache.o time.o
 obj-y += ticks.o
 else
 
+obj-y	+= crtsavres.o	# X5000: gcc -Os out-of-line register save/restore
 obj-y	+= ppcstring.o
 
 obj-y	+= ppccache.o
