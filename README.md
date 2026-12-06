@@ -14,6 +14,18 @@ The tree is mainline U-Boot v2014.04 (branch `x5000` starts at tag `v2014.04`, c
 dda0dbfc69f3) with the Varisys Cyrus board support from mainline v2016.01 and A-EON's
 changes for the X5000 on top.
 
+This file describes the repository. The general U-Boot documentation of this version
+(mainline's `README`) is in [README-ORIGINAL.md](README-ORIGINAL.md).
+
+Contents at a glance:
+
+| Path | What |
+|------|------|
+| the U-Boot tree | U-Boot 2014.04 with the Cyrus board and the X5000 changes (`git diff v2014.04..x5000`) |
+| [`x5000/u-boot.bin`](x5000/u-boot.bin) | A-EON's original binary from the X5000 boot SD card, for comparison |
+| [`x5000/tools/`](x5000/tools/) | toolchain build script, build script, build-time helpers |
+| [`README-ORIGINAL.md`](README-ORIGINAL.md) | mainline U-Boot's README of this version |
+
 ## Licensing
 
 U-Boot is free software under the GNU General Public License, version 2 or later
@@ -115,8 +127,8 @@ v2014.04.
 - Smaller changes: four I2C buses, eSPI receive fix, menu callbacks, ELF loader, no
   `nfs` command, DDR, Ethernet PHY fix-ups.
 
-The repository adds only the directory `x5000/` (A-EON's binary and the build helpers)
-and this file outside the U-Boot tree.
+The repository adds only the directory `x5000/` (A-EON's binary and the build helpers),
+this file and `README-ORIGINAL.md` outside the U-Boot tree.
 
 ## Licence
 
