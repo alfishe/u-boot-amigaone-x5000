@@ -17,6 +17,20 @@ changes for the X5000 on top.
 This file describes the repository. The general U-Boot documentation of this version
 (mainline's `README`) is in [README-ORIGINAL.md](README-ORIGINAL.md).
 
+## This branch: SATA and CD/DVD fixes
+
+`x5000-sata-fixes` adds fixes on top of `x5000` (`git log x5000..x5000-sata-fixes`):
+
+- a rejected SATA command is reported at once instead of after a 10 s time-out;
+- ATAPI commands go only to CD/DVD drives and disk commands only to disks, with a valid
+  PACKET byte count limit, so `scsi scan` finds the drive;
+- `sata read` and `sata write` report failures;
+- the Mac and Amiga partition probes no longer overrun their buffers on 2048-byte blocks.
+
+Tested in QEMU, where AmigaOS 4.1 boots from SATA and from CD; not tested on a board.
+The image built from this branch is **not** identical to A-EON's: what follows about the
+identical build applies to `x5000`, and `x5000/tools/build.sh` ends with "differs" here.
+
 Contents at a glance:
 
 | Path | What |
