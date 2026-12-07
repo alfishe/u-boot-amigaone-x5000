@@ -27,7 +27,8 @@ struct block_header
     s32 chk_sum;
 };
 
-static unsigned char block_buffer[DEFAULT_SECTOR_SIZE];
+/* large enough for one block of any device probed, a CD's is 2048 bytes */
+static unsigned char block_buffer[2048];
 static struct rigid_disk_block rdb = {0};
 static struct bootcode_block bootcode = {0};
 
