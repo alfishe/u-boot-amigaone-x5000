@@ -48,9 +48,11 @@ the same host:
 | `x5000` (A-EON's build) | 64 MiB, 14.4 s | 46.7 s |
 | this branch, animation on | 36 MiB, 8.7 s | 41.1 s |
 | this branch, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 20.8 s |
+| this branch merged with `x5000-sata-fixes`, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 9.8 s |
 
-The rest of the time is USB start-up and, with a SATA port without a device, the 10 s time-out
-that `x5000-sata-fixes` removes. Not tested on a board. The image built from this branch is **not**
+The rest of the time is USB start-up (about 7 s in QEMU) and, with a SATA port without a device,
+the 10 s time-out that `x5000-sata-fixes` removes; the two branches merge without conflicts in
+the code (only this file differs). Not tested on a board. The image built from this branch is **not**
 identical to A-EON's: what follows about the identical build applies to `x5000`, and
 `x5000/tools/build.sh` ends with "differs" here.
 
