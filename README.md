@@ -17,11 +17,22 @@ changes for the X5000 on top.
 This file describes the repository. The general U-Boot documentation of this version
 (mainline's `README`) is in [README-ORIGINAL.md](README-ORIGINAL.md).
 
-## This branch: boot animation control
+## This branch: SATA and CD/DVD fixes and boot animation control
 
-`x5000-boot-animation-control` adds to `x5000` (`git log x5000..x5000-boot-animation-control`)
-one switch for the boot animation, the existing environment variable `amigabootmenu_animate`
-(default 1), kept with `saveenv`:
+`x5000-sata-fixes-animation-control` is `x5000-boot-animation-control` with `x5000-sata-fixes`
+merged (`git log x5000..x5000-sata-fixes-animation-control`).
+
+SATA and CD/DVD fixes (from `x5000-sata-fixes`):
+
+- a rejected SATA command is reported at once instead of after a 10 s time-out;
+- ATAPI commands go only to CD/DVD drives and disk commands only to disks, with a valid
+  PACKET byte count limit, so `scsi scan` finds the drive;
+- `sata read` and `sata write` report failures;
+- the Mac and Amiga partition probes no longer overrun their buffers on 2048-byte blocks.
+
+Boot animation control (from `x5000-boot-animation-control`): one switch for the boot
+animation, the existing environment variable `amigabootmenu_animate` (default 1), kept with
+`saveenv`:
 
 ```
 X5000> setenv amigabootmenu_animate 0
@@ -40,21 +51,20 @@ X5000> saveenv
 - With the animation off the menu, as before, plays nothing and waits 1 s for a key
   (`amigabootmenu_timeout` sets another time), then boots the default entry.
 
-Measured in QEMU, cold boot to amigaboot ("## Starting application"), two runs side by side on
-the same host:
+Measured in QEMU, cold boot from a SATA disk to amigaboot ("## Starting application"), runs
+side by side on the same host:
 
 | | frames read | amigaboot starts at |
 |-|-------------|---------------------|
 | `x5000` (A-EON's build) | 64 MiB, 14.4 s | 46.7 s |
-| this branch, animation on | 36 MiB, 8.7 s | 41.1 s |
-| this branch, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 20.8 s |
-| this branch merged with `x5000-sata-fixes`, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 9.8 s |
+| `x5000-boot-animation-control`, animation on | 36 MiB, 8.7 s | 41.1 s |
+| `x5000-boot-animation-control`, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 20.8 s |
+| this branch, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 9.8 s |
 
-The rest of the time is USB start-up (about 7 s in QEMU) and, with a SATA port without a device,
-the 10 s time-out that `x5000-sata-fixes` removes; the two branches merge without conflicts in
-the code (only this file differs). Not tested on a board. The image built from this branch is **not**
-identical to A-EON's: what follows about the identical build applies to `x5000`, and
-`x5000/tools/build.sh` ends with "differs" here.
+The rest of the time is mostly USB start-up (about 7 s in QEMU). AmigaOS 4.1 boots from SATA and
+from CD in QEMU; not tested on a board. The image built from this branch is **not** identical to
+A-EON's: what follows about the identical build applies to `x5000`, and `x5000/tools/build.sh`
+ends with "differs" here.
 
 Contents at a glance:
 

@@ -75,6 +75,47 @@ static int ata_wait_register(unsigned __iomem *addr, u32 mask,
 	return (i < timeout_msec) ? 0 : -1;
 }
 
+/*
+ * Wait for the command in `mask`. A failed command sets its bit in CER, never in
+ * CCR, so both are watched. Returns 0 on success, -1 on a device error or timeout.
+ */
+static int fsl_sata_complete(fsl_sata_reg_t __iomem *reg, u32 mask, int ms)
+{
+	u32 ccr, cer, hstatus, hcontrol;
+	int ret = 0;
+
+	for (;;) {
+		ccr = in_le32(&reg->ccr);
+		cer = in_le32(&reg->cer);
+		if (((ccr | cer) & mask) || !ms--)
+			break;
+		mdelay(1);
+	}
+
+	if (cer) {
+		hstatus = in_le32(&reg->hstatus);
+		/* a data overrun is normal for ATAPI (allocation length > data sent) */
+		if (!(hstatus & HSTATUS_DATA_OVERRUN)) {
+			printf("SATA device error, hstatus 0x%x\n", hstatus);
+			ret = -1;
+		}
+		/* pulse the controller's clear-error bit */
+		hcontrol = in_le32(&reg->hcontrol);
+		out_le32(&reg->hcontrol, hcontrol | 0x08000000);
+		out_le32(&reg->hcontrol, hcontrol & ~0x08000000);
+		out_le32(&reg->serror, in_le32(&reg->serror));
+		out_le32(&reg->cer, cer);
+		out_le32(&reg->der, in_le32(&reg->der));
+	} else if (!(ccr & mask)) {
+		printf("SATA command time out\n");
+		ret = -1;
+	}
+
+	/* Clear complete flags */
+	out_le32(&reg->ccr, in_le32(&reg->ccr));
+	return ret;
+}
+
 int init_sata(int dev)
 {
 	u32 length, align;
@@ -240,6 +281,7 @@ int init_sata(int dev)
 	ata_wait_register(&reg->hstatus, HSTATUS_SIGNATURE,
 			  HSTATUS_SIGNATURE, 10000);
 
+	val32 = in_le32(&reg->hstatus);
 	if (val32 & HSTATUS_SIGNATURE) {
 		sig = in_le32(&reg->sig);
 		debug("Signature updated, the sig =%08x\n\r", sig);
@@ -411,31 +453,8 @@ static int fsl_ata_exec_ata_cmd(struct fsl_sata *sata, struct sata_fis_h2d *cfis
 		out_le32(&reg->cqr, val32);
 	}
 
-	/* Wait command completed for 10s */
-	if (ata_wait_register(&reg->ccr, (1 << tag), (1 << tag), 10000)) {
-		if (!is_ncq)
-			printf("Non-NCQ command time out\n\r");
-		else
-			printf("NCQ command time out\n\r");
-	}
-
-	val32 = in_le32(&reg->cer);
-
-	if (val32) {
-		u32 der;
-		/*
-		 * A-EON: no status FIS or register dump
-		 *
-		 */
-		printf("CE at device\n\r");
-		der = in_le32(&reg->der);
-		out_le32(&reg->cer, val32);
-		out_le32(&reg->der, der);
-	}
-
-	/* Clear complete flags */
-	val32 = in_le32(&reg->ccr);
-	out_le32(&reg->ccr, val32);
+	if (fsl_sata_complete(reg, 1 << tag, 10000))
+		return -1;
 
 	return len;
 }
@@ -478,7 +497,7 @@ static int fsl_sata_exec_cmd(struct fsl_sata *sata, struct sata_fis_h2d *cfis,
 	return -1;
 }
 
-static void fsl_sata_identify(int dev, u16 *id)
+static int fsl_sata_identify(int dev, u16 *id)
 {
 	fsl_sata_t *sata = (fsl_sata_t *)sata_dev_desc[dev].priv;
 	struct sata_fis_h2d h2d, *cfis = &h2d;
@@ -489,8 +508,11 @@ static void fsl_sata_identify(int dev, u16 *id)
 	cfis->pm_port_c = 0x80; /* is command */
 	cfis->command = ATA_CMD_ID_ATA;
 
-	fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, (u8 *)id, ATA_ID_WORDS * 2);
+	if (fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, (u8 *)id,
+			      ATA_ID_WORDS * 2) < 0)
+		return -1;
 	ata_swap_buf_le16(id, ATA_ID_WORDS);
+	return 0;
 }
 
 static void fsl_sata_xfer_mode(int dev, u16 *id)
@@ -553,7 +575,9 @@ static u32 fsl_sata_rw_cmd(int dev, u32 start, u32 blkcnt, u8 *buffer, int is_wr
 	cfis->lba_low = block & 0xff;
 	cfis->sector_count = (u8)(blkcnt & 0xff);
 
-	fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, buffer, ATA_SECT_SIZE * blkcnt);
+	if (fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, buffer,
+			      ATA_SECT_SIZE * blkcnt) < 0)
+		return 0;
 	return blkcnt;
 }
 
@@ -597,7 +621,9 @@ static u32 fsl_sata_rw_cmd_ext(int dev, u32 start, u32 blkcnt, u8 *buffer, int i
 	cfis->sector_count_exp = (blkcnt >> 8) & 0xff;
 	cfis->sector_count = blkcnt & 0xff;
 
-	fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, buffer, ATA_SECT_SIZE * blkcnt);
+	if (fsl_sata_exec_cmd(sata, cfis, CMD_ATA, 0, buffer,
+			      ATA_SECT_SIZE * blkcnt) < 0)
+		return 0;
 	return blkcnt;
 }
 
@@ -611,7 +637,7 @@ static u32 fsl_sata_rw_ncq_cmd(int dev, u32 start, u32 blkcnt, u8 *buffer,
 
 	if (sata->lba48 != 1) {
 		printf("execute FPDMA command on non-LBA48 hard disk\n\r");
-		return -1;
+		return 0;
 	}
 
 	block = (u64)start;
@@ -641,7 +667,9 @@ static u32 fsl_sata_rw_ncq_cmd(int dev, u32 start, u32 blkcnt, u8 *buffer,
 		ncq_channel = sata->queue_depth - 1;
 
 	/* Use the latest queue */
-	fsl_sata_exec_cmd(sata, cfis, CMD_NCQ, ncq_channel, buffer, ATA_SECT_SIZE * blkcnt);
+	if (fsl_sata_exec_cmd(sata, cfis, CMD_NCQ, ncq_channel, buffer,
+			      ATA_SECT_SIZE * blkcnt) < 0)
+		return 0;
 	return blkcnt;
 }
 
@@ -702,26 +730,21 @@ static u32 ata_low_level_rw_lba48(int dev, u32 blknr, lbaint_t blkcnt,
 
 	max_blks = ATA_MAX_SECTORS_LBA48;
 	do {
-		if (blks > max_blks) {
-			if (fsl_sata_info[dev].flags != FLAGS_FPDMA)
-				fsl_sata_rw_cmd_ext(dev, start, max_blks, addr, is_write);
-			else
-				fsl_sata_rw_ncq_cmd(dev, start, max_blks, addr, is_write);
-			start += max_blks;
-			blks -= max_blks;
-			addr += ATA_SECT_SIZE * max_blks;
-		} else {
-			if (fsl_sata_info[dev].flags != FLAGS_FPDMA)
-				fsl_sata_rw_cmd_ext(dev, start, blks, addr, is_write);
-			else
-				fsl_sata_rw_ncq_cmd(dev, start, blks, addr, is_write);
-			start += blks;
-			blks = 0;
-			addr += ATA_SECT_SIZE * blks;
-		}
+		u32 n = blks > max_blks ? max_blks : blks;
+		u32 done;
+
+		if (fsl_sata_info[dev].flags != FLAGS_FPDMA)
+			done = fsl_sata_rw_cmd_ext(dev, start, n, addr, is_write);
+		else
+			done = fsl_sata_rw_ncq_cmd(dev, start, n, addr, is_write);
+		if (done != n)
+			break;
+		start += n;
+		blks -= n;
+		addr += ATA_SECT_SIZE * n;
 	} while (blks != 0);
 
-	return blkcnt;
+	return blkcnt - blks;
 }
 
 static u32 ata_low_level_rw_lba28(int dev, u32 blknr, u32 blkcnt,
@@ -737,20 +760,16 @@ static u32 ata_low_level_rw_lba28(int dev, u32 blknr, u32 blkcnt,
 
 	max_blks = ATA_MAX_SECTORS;
 	do {
-		if (blks > max_blks) {
-			fsl_sata_rw_cmd(dev, start, max_blks, addr, is_write);
-			start += max_blks;
-			blks -= max_blks;
-			addr += ATA_SECT_SIZE * max_blks;
-		} else {
-			fsl_sata_rw_cmd(dev, start, blks, addr, is_write);
-			start += blks;
-			blks = 0;
-			addr += ATA_SECT_SIZE * blks;
-		}
+		u32 n = blks > max_blks ? max_blks : blks;
+
+		if (fsl_sata_rw_cmd(dev, start, n, addr, is_write) != n)
+			break;
+		start += n;
+		blks -= n;
+		addr += ATA_SECT_SIZE * n;
 	} while (blks != 0);
 
-	return blkcnt;
+	return blkcnt - blks;
 }
 
 /*
@@ -798,6 +817,11 @@ int scan_sata(int dev)
 	if (!sata->link)
 		return -1;
 
+	if (sata->ata_device_type == ATA_DEV_ATAPI) {
+		sata_dev_desc[dev].type = DEV_TYPE_UNKNOWN;
+		return 0;
+	}
+
 	id = (u16 *)malloc(ATA_ID_WORDS * 2);
 	if (!id) {
 		printf("id malloc failed\n\r");
@@ -805,7 +829,10 @@ int scan_sata(int dev)
 	}
 
 	/* Identify device to get information */
-	fsl_sata_identify(dev, id);
+	if (fsl_sata_identify(dev, id)) {
+		free((void *)id);
+		return -1;
+	}
 
 	/* Serial number */
 	ata_id_c_string(id, serial, ATA_ID_SERNO, sizeof(serial));
@@ -859,7 +886,6 @@ int scan_sata(int dev)
  * above.
  */
 #include <scsi.h>
-#include <asm/errno.h>
 
 int scsi_exec(ccb *pccb)
 {
@@ -875,7 +901,6 @@ int scsi_exec(ccb *pccb)
 	u32 ttl;
 	int len;
 	u8 *buffer;
-	int ret = 0;
 	int i;
 
 	if (pccb->target >= CONFIG_SYS_SATA_MAX_DEVICE)
@@ -883,8 +908,8 @@ int scsi_exec(ccb *pccb)
 	sata = sata_dev_desc[pccb->target].priv;
 	if (!sata)
 		return 0;
-	/* no link: nothing to do */
-	if (likely(!sata->link))
+	/* no link, or a disk (it would reject PACKET): nothing to do */
+	if (!sata->link || sata->ata_device_type != ATA_DEV_ATAPI)
 		return 0;
 	reg = sata->reg_base;
 	buffer = pccb->pdata;
@@ -901,6 +926,9 @@ int scsi_exec(ccb *pccb)
 	h2d->fis_type = SATA_FIS_TYPE_REGISTER_H2D;
 	h2d->pm_port_c = 0x80;
 	h2d->command = ATA_CMD_PACKET;
+	/* byte count limit of a PIO data block: the drive rejects a limit of 0 */
+	h2d->lba_mid = 0xfe;
+	h2d->lba_high = 0xff;
 
 	/* The CDB goes into the ATAPI command area */
 	memset((void *)cmd_desc->acmd, 0, SATA_HC_CMD_DESC_ACMD_SIZE + SATA_HC_CMD_DESC_RES);
@@ -957,34 +985,7 @@ int scsi_exec(ccb *pccb)
 	if (!(in_le32(&reg->cqr) & 1))
 		out_le32(&reg->cqr, 1);
 
-	/* Wait command completed for 10s */
-	if (ata_wait_register(&reg->ccr, 1, 1, 10000))
-		printf("SCSI command time out\n\r");
-
-	val32 = in_le32(&reg->cer);
-	if (val32) {
-		u32 der, hstatus, hcontrol;
-
-		hstatus = in_le32(&reg->hstatus);
-		der = in_le32(&reg->der);
-		hcontrol = in_le32(&reg->hcontrol);
-		/* a data overrun is normal for ATAPI (allocation length > data sent) */
-		if (!(hstatus & HSTATUS_DATA_OVERRUN))
-			printf("CE at device 0x%x\n", hstatus);
-		/* pulse the controller's clear-error bit */
-		out_le32(&reg->hcontrol, hcontrol | 0x08000000);
-		out_le32(&reg->hcontrol, hcontrol & ~0x08000000);
-		out_le32(&reg->serror, in_le32(&reg->serror));
-		out_le32(&reg->cer, val32);
-		out_le32(&reg->der, der);
-		ret = (hstatus & HSTATUS_DATA_OVERRUN) ? 0 : -EIO;
-	}
-
-	/* Clear complete flags */
-	val32 = in_le32(&reg->ccr);
-	out_le32(&reg->ccr, val32);
-
-	return ret == 0;
+	return fsl_sata_complete(reg, 1, 10000) == 0;
 }
 
 void scsi_low_level_init(int busdevfunc)
