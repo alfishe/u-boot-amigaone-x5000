@@ -413,6 +413,9 @@ static void process_boot_delay(void)
 
 /* A-EON: drivers/video/cfb_console.c, 1 while a VGA card drives the console */
 extern int emu_pci_vga_good;
+#ifdef CONFIG_CMD_AMIGABOOT
+extern void amb_preboot_env(void);
+#endif
 
 void main_loop(void)
 {
@@ -454,6 +457,9 @@ void main_loop(void)
 #endif
 
 #ifdef CONFIG_PREBOOT
+# ifdef CONFIG_CMD_AMIGABOOT
+	amb_preboot_env();		/* boot animation control */
+# endif
 	p = getenv("preboot");
 	/*
 	 * A-EON: preboot (the AmigaOne boot menu) only runs with a VGA console;

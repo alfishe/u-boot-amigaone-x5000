@@ -17,6 +17,43 @@ changes for the X5000 on top.
 This file describes the repository. The general U-Boot documentation of this version
 (mainline's `README`) is in [README-ORIGINAL.md](README-ORIGINAL.md).
 
+## This branch: boot animation control
+
+`x5000-boot-animation-control` adds to `x5000` (`git log x5000..x5000-boot-animation-control`)
+one switch for the boot animation, the existing environment variable `amigabootmenu_animate`
+(default 1), kept with `saveenv`:
+
+```
+X5000> setenv amigabootmenu_animate 0
+X5000> saveenv
+```
+
+- The new command `animload` loads the boot menu pictures from the SD card: the menu graphics,
+  and the 36 animation frames only when `amigabootmenu_animate` is not 0; otherwise frame 0
+  alone, the picture `preboot` (`bmp d 0x20000000`) and the menu show while USB and SATA start.
+  With the animation on it reads 36 MiB instead of the card's 64 MiB, which hold the same 36
+  frames.
+- Before `preboot` runs, a `loadbmps` that is the card's stock command
+  (`mmc read 0x10005000 0x500 0x200; mmc read 0x20000000 0x10000 0x20000`) is replaced by
+  `animload` in the environment in RAM, so that the card's environment needs no other change; a
+  later `saveenv` stores `loadbmps=animload`. A `loadbmps` changed by hand is left alone.
+- With the animation off the menu, as before, plays nothing and waits 1 s for a key
+  (`amigabootmenu_timeout` sets another time), then boots the default entry.
+
+Measured in QEMU, cold boot to amigaboot ("## Starting application"), two runs side by side on
+the same host:
+
+| | frames read | amigaboot starts at |
+|-|-------------|---------------------|
+| `x5000` (A-EON's build) | 64 MiB, 14.4 s | 46.7 s |
+| this branch, animation on | 36 MiB, 8.7 s | 41.1 s |
+| this branch, `amigabootmenu_animate=0` | 1 MiB, 0.2 s | 20.8 s |
+
+The rest of the time is USB start-up and, with a SATA port without a device, the 10 s time-out
+that `x5000-sata-fixes` removes. Not tested on a board. The image built from this branch is **not**
+identical to A-EON's: what follows about the identical build applies to `x5000`, and
+`x5000/tools/build.sh` ends with "differs" here.
+
 Contents at a glance:
 
 | Path | What |

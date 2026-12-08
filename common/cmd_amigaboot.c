@@ -62,6 +62,24 @@ extern void sysinfo_draw_frame(int x, int y, int w, int h, char *title);
 #define AMB_ANIM_FRAMES		36
 #define AMB_ITEM_DY		30		/* vertical distance of the menu items */
 
+/*
+ * Where the boot SD card keeps the pictures (512-byte blocks), and the command its
+ * environment uses to load them: the menu bank and 64 MiB of the animation area, of
+ * which the frames take AMB_ANIM_FRAMES MiB.
+ */
+#define AMB_CARD_BANK_BLK	0x500		/* card byte 0xA0000 */
+#define AMB_CARD_BANK_BLKS	0x200		/* 256 KiB */
+#define AMB_CARD_ANIM_BLK	0x10000		/* card byte 32 MiB: frame 0 */
+#define AMB_FRAME_BLKS		0x800		/* 1 MiB per frame */
+#define AMB_CARD_LOADBMPS	"mmc read 0x10005000 0x500 0x200; " \
+				"mmc read 0x20000000 0x10000 0x20000"
+
+/* amigabootmenu_animate (default 1): play the boot animation */
+static int amb_animate(void)
+{
+	return getenv_ulong("amigabootmenu_animate", 10, 1) != 0;
+}
+
 struct bootmenu_entry {
 	unsigned short int num;		/* unique number 0 .. MAX_COUNT */
 	char key[3];			/* key identifier of number */
@@ -408,7 +426,7 @@ static void amigabootmenu_show(int delay)
 
 		def = getenv_ulong("amigabootmenu_default", 10, 0);
 		deadline = getenv_ulong("amigabootmenu_timeout", 10, 0);
-		animate = getenv_ulong("amigabootmenu_animate", 10, 1);
+		animate = amb_animate();
 		cycles = getenv_ulong("amigabootmenu_animcycles", 10, 10);
 		/*
 		 * End of the animation: a timeout in seconds wins over a cycle
@@ -562,6 +580,38 @@ check_delay:
 	if (likely(delay == 0))
 		goto default_entry;
 	goto show_menu;
+}
+
+/*
+ * animload: load the menu pictures from the boot SD card (the current MMC device).
+ * The animation frames are read only when the animation is on; otherwise frame 0
+ * alone, which preboot ("bmp d") and the first menu call show.
+ */
+static int do_animload(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	char cmd[64];
+	ulong frames = amb_animate() ? AMB_ANIM_FRAMES : 1;
+
+	sprintf(cmd, "mmc read 0x%x 0x%x 0x%x", AMB_BMP_TILE, AMB_CARD_BANK_BLK,
+		AMB_CARD_BANK_BLKS);
+	if (run_command(cmd, 0))
+		return CMD_RET_FAILURE;
+	sprintf(cmd, "mmc read 0x%x 0x%x 0x%lx", AMB_ANIM_BASE, AMB_CARD_ANIM_BLK,
+		frames * AMB_FRAME_BLKS);
+	return run_command(cmd, 0) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+}
+
+/*
+ * Called by main_loop before preboot. A card environment whose loadbmps is the
+ * stock command gets animload instead (in RAM only; saveenv keeps it), so that
+ * amigabootmenu_animate alone decides whether the frames are read.
+ */
+void amb_preboot_env(void)
+{
+	char *p = getenv("loadbmps");
+
+	if (p && !strcmp(p, AMB_CARD_LOADBMPS))
+		setenv("loadbmps", "animload");
 }
 
 int do_amigabootmenu(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
@@ -756,6 +806,14 @@ static char *amb_choice_entry(void *data)
 	/* never happens */
 	return NULL;
 }
+
+U_BOOT_CMD(
+	animload, 1, 0, do_animload,
+	"load the boot menu pictures from the SD card",
+	"\n"
+	"    - menu pictures, and the animation frames if amigabootmenu_animate\n"
+	"      is not 0 (otherwise frame 0 only)"
+);
 
 U_BOOT_CMD(
 	amigabootmenu, 2, 1, do_amigabootmenu,
