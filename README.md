@@ -25,7 +25,9 @@ This file describes the repository. The general U-Boot documentation of this ver
 - ATAPI commands go only to CD/DVD drives and disk commands only to disks, with a valid
   PACKET byte count limit, so `scsi scan` finds the drive;
 - `sata read` and `sata write` report failures;
-- the Mac and Amiga partition probes no longer overrun their buffers on 2048-byte blocks.
+- the Mac and Amiga partition probes no longer overrun their buffers on 2048-byte blocks:
+  the ISO probe accepts only a disc with an El Torito boot record, so any other CD, a plain
+  ISO 9660 disc too, reached them, and A-EON's build jumps to 0 in `test_part_mac`.
 
 Tested in QEMU, where AmigaOS 4.1 boots from SATA and from CD; not tested on a board.
 The image built from this branch is **not** identical to A-EON's: what follows about the
